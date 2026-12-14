@@ -362,7 +362,7 @@ nav.tabs a.on{color:var(--tomd)}nav.tabs svg{width:42px;height:28px;padding:2px 
   <label style="margin-top:10px">Mode</label><div class="seg" id="modeSeg"><button data-a="setMode" data-v="auto">Otomatis</button><button data-a="setMode" data-v="light">Terang</button><button data-a="setMode" data-v="dark">Gelap</button></div>
   <label style="margin-top:12px">Warna tema</label><div class="sw" id="swatch"></div><p class="sm mute" id="accName" style="margin:6px 0 0"></p></div>
  <div class="card" id="keyCard" hidden><h3>AI (Google Gemini)</h3><p class="sm mute" style="margin:4px 0 10px">Untuk versi GitHub/HP, AI memakai API key Google Gemini milikmu (gratis, buat di aistudio.google.com → Get API key). Key hanya disimpan di perangkat ini.</p>
-  <label for="apiKey">API key</label><input id="apiKey" type="password" autocomplete="off" placeholder="AIza…">
+  <label for="apiKey">API key</label><input id="apiKey" type="password" autocomplete="off" placeholder="AQ.… atau AIza…">
   <div class="row" style="margin-top:10px"><button class="pri" data-a="saveKey" style="flex:1">Simpan key</button><button class="ghost" data-a="delKey">Hapus</button></div><p class="sm mute" id="keyMsg" style="margin:8px 0 0"></p></div>
  <div class="card"><h3>Hasil perhitungan</h3><div class="res" id="res"></div><div id="resNote" class="sm mute" style="margin-top:12px"></div></div>
  <p class="sm mute" style="margin:0 0 24px">Rumus: BMR Mifflin-St Jeor × faktor aktivitas; protein 1,6–2,2 g/kg; lemak 25% kalori; sisanya karbo. Angka gizi makanan adalah perkiraan. Untuk kondisi medis tertentu, konsultasikan dengan dokter atau ahli gizi.</p>
@@ -939,7 +939,7 @@ async function gemini(body){
   if(res.ok){const c=(j.candidates||[])[0];const t=((c&&c.content&&c.content.parts)||[]).map(p=>p.text||'').join('');
    if(!t&&j.promptFeedback&&j.promptFeedback.blockReason)throw{code:'api',message:'diblokir filter keamanan ('+j.promptFeedback.blockReason+')'};return t}
   const msg=j.error&&j.error.message||'';
-  if(res.status===404){last={code:'api',message:msg};continue}
+  if(res.status===404||res.status===401){last={code:res.status===401?'badkey':'api',message:msg};continue}
   throw{code:(res.status===400&&/API key/i.test(msg))||res.status===401||res.status===403?'badkey':res.status===429?'rate_limited':'api',message:msg}}
  throw last||{code:'api'}}
 async function askAI(prompt,blob){
@@ -1118,7 +1118,7 @@ const A={
  setAcc:b=>{play('pop');S.profile.acc=b.dataset.v;save('profile');applyTheme();renderTheme();const r=b.getBoundingClientRect();confetti(r.left+22,r.top+22,14)},
  tmr:b=>startTimer(+b.dataset.s),
  tmrStop:()=>stopTimer(),
- saveKey:()=>{const k=$('#apiKey').value.trim();if(!k.startsWith('AIza')){$('#keyMsg').textContent='Format key tidak dikenali (key Gemini diawali AIza).';return}try{localStorage.setItem(KK,k)}catch(e){}$('#apiKey').value='';$('#keyMsg').textContent='Key tersimpan di perangkat ini. AI foto aktif.';aiNote()},
+ saveKey:()=>{const k=$('#apiKey').value.trim();if(!/^(AIza|AQ\.)/.test(k)||k.length<30){$('#keyMsg').textContent='Format key tidak dikenali (key Gemini diawali AIza atau AQ.). Salin ulang key lengkap.';return}try{localStorage.setItem(KK,k)}catch(e){}$('#apiKey').value='';$('#keyMsg').textContent='Key tersimpan di perangkat ini. AI foto aktif.';aiNote()},
  delKey:()=>{try{localStorage.removeItem(KK)}catch(e){}$('#keyMsg').textContent='Key dihapus.';aiNote()},
  delW:b=>{S.weights=S.weights.filter(x=>x.d!==b.dataset.d);save('weights');renderProg()}
 };
