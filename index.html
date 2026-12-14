@@ -361,8 +361,8 @@ nav.tabs a.on{color:var(--tomd)}nav.tabs svg{width:42px;height:28px;padding:2px 
  <div class="card"><h3>Tampilan</h3>
   <label style="margin-top:10px">Mode</label><div class="seg" id="modeSeg"><button data-a="setMode" data-v="auto">Otomatis</button><button data-a="setMode" data-v="light">Terang</button><button data-a="setMode" data-v="dark">Gelap</button></div>
   <label style="margin-top:12px">Warna tema</label><div class="sw" id="swatch"></div><p class="sm mute" id="accName" style="margin:6px 0 0"></p></div>
- <div class="card" id="keyCard" hidden><h3>AI foto makanan</h3><p class="sm mute" style="margin:4px 0 10px">Untuk versi GitHub/HP, AI foto memakai API key Anthropic milikmu (console.anthropic.com). Key hanya disimpan di perangkat ini.</p>
-  <label for="apiKey">API key</label><input id="apiKey" type="password" autocomplete="off" placeholder="sk-ant-…">
+ <div class="card" id="keyCard" hidden><h3>AI (Google Gemini)</h3><p class="sm mute" style="margin:4px 0 10px">Untuk versi GitHub/HP, AI memakai API key Google Gemini milikmu (gratis, buat di aistudio.google.com → Get API key). Key hanya disimpan di perangkat ini.</p>
+  <label for="apiKey">API key</label><input id="apiKey" type="password" autocomplete="off" placeholder="AIza…">
   <div class="row" style="margin-top:10px"><button class="pri" data-a="saveKey" style="flex:1">Simpan key</button><button class="ghost" data-a="delKey">Hapus</button></div><p class="sm mute" id="keyMsg" style="margin:8px 0 0"></p></div>
  <div class="card"><h3>Hasil perhitungan</h3><div class="res" id="res"></div><div id="resNote" class="sm mute" style="margin-top:12px"></div></div>
  <p class="sm mute" style="margin:0 0 24px">Rumus: BMR Mifflin-St Jeor × faktor aktivitas; protein 1,6–2,2 g/kg; lemak 25% kalori; sisanya karbo. Angka gizi makanan adalah perkiraan. Untuk kondisi medis tertentu, konsultasikan dengan dokter atau ahli gizi.</p>
@@ -923,21 +923,28 @@ function addItem(x,meal){const pb=totals().p;const L=logOf();L.items.push({id:ui
 
 /* AI photo */
 let sample=null,aiBlob=null,aiItems=[];
-const KK='piringotot_key';const getKey=()=>{try{return localStorage.getItem(KK)||''}catch(e){return ''}};
+const KK='seporsi_gemini_key';const getKey=()=>{try{return localStorage.getItem(KK)||''}catch(e){return ''}};
 const inClaude=typeof claude!=='undefined'&&claude&&typeof claude.use==='function';
 const aiReady=()=>!!sample||!!getKey();
 function aiNote(){if(!aiReady())$('#aiMsg').textContent='AI foto belum aktif: isi API key di tab Profil, atau pakai "Cari porsi" / "Isi sendiri".';else if($('#aiMsg').textContent.startsWith('AI foto belum'))$('#aiMsg').textContent='';$('#aiBtn').disabled=!(aiReady()&&aiBlob)}
 (async()=>{if(inClaude){try{sample=await claude.use('sample');if(sample){const l=await sample.limits();if(!l||!l.images)sample=null}}catch(e){sample=null}}
  $('#keyCard').hidden=!!sample;aiNote()})();
 const b64=blob=>new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(',')[1]);r.onerror=rej;r.readAsDataURL(blob)});
+const GM=['gemini-flash-latest','gemini-2.5-flash'];
+async function gemini(body){
+ const key=getKey();if(!key)throw{code:'nokey'};let last;
+ for(const m of GM){
+  const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+m+':generateContent',{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':key},body:JSON.stringify(body)});
+  const j=await res.json().catch(()=>({}));
+  if(res.ok){const c=(j.candidates||[])[0];const t=((c&&c.content&&c.content.parts)||[]).map(p=>p.text||'').join('');
+   if(!t&&j.promptFeedback&&j.promptFeedback.blockReason)throw{code:'api',message:'diblokir filter keamanan ('+j.promptFeedback.blockReason+')'};return t}
+  const msg=j.error&&j.error.message||'';
+  if(res.status===404){last={code:'api',message:msg};continue}
+  throw{code:(res.status===400&&/API key/i.test(msg))||res.status===401||res.status===403?'badkey':res.status===429?'rate_limited':'api',message:msg}}
+ throw last||{code:'api'}}
 async function askAI(prompt,blob){
  if(sample){const r=await sample(prompt,{images:[blob],modelTier:'default'});return r.text||''}
- const key=getKey();if(!key)throw{code:'nokey'};
- const res=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-  body:JSON.stringify({model:'claude-sonnet-5-5',max_tokens:1500,messages:[{role:'user',content:[{type:'image',source:{type:'base64',media_type:blob.type||'image/jpeg',data:await b64(blob)}},{type:'text',text:prompt}]}]})});
- const j=await res.json().catch(()=>({}));
- if(!res.ok)throw{code:res.status===401?'badkey':res.status===429?'rate_limited':'api',message:j.error&&j.error.message};
- return (j.content||[]).filter(c=>c.type==='text').map(c=>c.text).join('')}
+ return await gemini({contents:[{role:'user',parts:[{inline_data:{mime_type:blob.type||'image/jpeg',data:await b64(blob)}},{text:prompt}]}],generationConfig:{maxOutputTokens:2048}})}
 async function shrink(file){try{const img=await createImageBitmap(file);const s=Math.min(1,1024/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);c.getContext('2d').drawImage(img,0,0,c.width,c.height);return await new Promise(r=>c.toBlob(b=>r(b||file),'image/jpeg',.85))}catch(e){return file}}
 let aiThumb='';async function mkThumb(b){try{const im=await createImageBitmap(b);const c=document.createElement('canvas');c.width=c.height=112;const s=Math.max(112/im.width,112/im.height);c.getContext('2d').drawImage(im,(112-im.width*s)/2,(112-im.height*s)/2,im.width*s,im.height*s);return c.toDataURL('image/jpeg',.7)}catch(e){return ''}}
 $('#aiFile').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;aiBlob=await shrink(f);aiThumb=await mkThumb(aiBlob);const u=URL.createObjectURL(aiBlob);
@@ -1111,7 +1118,7 @@ const A={
  setAcc:b=>{play('pop');S.profile.acc=b.dataset.v;save('profile');applyTheme();renderTheme();const r=b.getBoundingClientRect();confetti(r.left+22,r.top+22,14)},
  tmr:b=>startTimer(+b.dataset.s),
  tmrStop:()=>stopTimer(),
- saveKey:()=>{const k=$('#apiKey').value.trim();if(!k.startsWith('sk-')){$('#keyMsg').textContent='Format key tidak dikenali (harus diawali sk-).';return}try{localStorage.setItem(KK,k)}catch(e){}$('#apiKey').value='';$('#keyMsg').textContent='Key tersimpan di perangkat ini. AI foto aktif.';aiNote()},
+ saveKey:()=>{const k=$('#apiKey').value.trim();if(!k.startsWith('AIza')){$('#keyMsg').textContent='Format key tidak dikenali (key Gemini diawali AIza).';return}try{localStorage.setItem(KK,k)}catch(e){}$('#apiKey').value='';$('#keyMsg').textContent='Key tersimpan di perangkat ini. AI foto aktif.';aiNote()},
  delKey:()=>{try{localStorage.removeItem(KK)}catch(e){}$('#keyMsg').textContent='Key dihapus.';aiNote()},
  delW:b=>{S.weights=S.weights.filter(x=>x.d!==b.dataset.d);save('weights');renderProg()}
 };
@@ -1120,14 +1127,10 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&sheet.classList.con
 /* ====================== v6: fitur lanjutan ====================== */
 const LOGO_SVG=(document.querySelector('.brand .logo')||{}).outerHTML||'';
 const DOW_ICS=['SU','MO','TU','WE','TH','FR','SA'];
-const AIH=k=>({'content-type':'application/json','x-api-key':k,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'});
 async function aiText(msgs,sys){
  while(msgs.length&&msgs[0].role!=='user')msgs=msgs.slice(1);
  if(sample){const m=msgs.map((x,i)=>i===0?{role:'user',content:sys+'\n\n---\n'+x.content}:x);const r=await sample(m,{modelTier:'default',cache:false});return r.text||''}
- const key=getKey();if(!key)throw{code:'nokey'};
- const res=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:AIH(key),body:JSON.stringify({model:'claude-sonnet-5-5',max_tokens:900,system:sys,messages:msgs})});
- const j=await res.json().catch(()=>({}));if(!res.ok)throw{code:res.status===401?'badkey':res.status===429?'rate_limited':'api',message:j.error&&j.error.message};
- return (j.content||[]).filter(c=>c.type==='text').map(c=>c.text).join('')}
+ return await gemini({system_instruction:{parts:[{text:sys}]},contents:msgs.map(m=>({role:m.role==='assistant'?'model':'user',parts:[{text:String(m.content)}]})),generationConfig:{maxOutputTokens:1200}})}
 function aiErr(e){const c=e&&e.code;return c==='nokey'?'AI belum aktif: isi API key di tab Profil (versi GitHub).':c==='badkey'?'API key tidak valid. Periksa di Profil.':c==='rate_limited'?'Terlalu banyak permintaan, coba lagi sebentar.':c==='not_granted'?'Izin AI tidak diberikan.':'AI gagal menjawab'+(e&&e.message?': '+e.message:'')+'.'}
 async function saveFile(name,data,type){
  if(inClaude){try{const d=await claude.use('downloads');if(d){await d.save({filename:name,data});toast('File disimpan');return true}}catch(e){toast('Unduhan dibatalkan');return false}}
